@@ -1,0 +1,418 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <ctype.h>
+
+#define MAX_LINE 256
+#define MAX_NAME 64
+#define DATE_LEN 11
+
+typedef struct _Item{
+    char name[MAX_NAME];
+    int quantity;
+    double price;
+    struct _Item* next;
+}Item;
+
+typedef struct _Receipt{
+    char date[DATE_LEN];
+    Item itemHead;
+    struct _Receipt* next;
+}Receipt;
+
+void trim(char* s){
+    char* start=s;
+    size_t len;
+    while(*start&&isspace((unsigned char)*start))start++;
+    if(start!=s)memmove(s,start,strlen(start)+1);
+    len=strlen(s);
+    while(len>0&&isspace((unsigned char)s[len-1]))s[--len]='\0';
+}
+
+int compareNames(const char* a, const char* b){
+    while(*a&&*b){
+        int ca=tolower((unsigned char)*a);
+        int cb=tolower((unsigned char)*b);
+        if(ca!=cb)return ca-cb;
+        a++;
+        b++;
+    }
+    return tolower((unsigned char)*a)-tolower((unsigned char)*b);
+}
+
+int isValidDate(const char* d){
+    int y, m, day, n=0;
+    if(strlen(d)!=10)return 0;
+    if(sscanf(d,"%4d-%2d-%2d%n",&y,&m,&day,&n)!=3||n!=10)return 0;
+    if(m<1||m>12||day<1||day>31)return 0;
+    return 1;
+}
+
+void inputDate(const char* message, char* date){
+    char line[MAX_LINE];
+    while(1){
+        printf("%s",message);
+        if(!fgets(line,sizeof(line),stdin)){
+            strcpy(date,"0000-00-00");
+            return;
+        }
+        trim(line);
+        if(isValidDate(line)){
+            strcpy(date,line);
+            return;
+        }
+        printf("Neispravan datum, pokusajte ponovno.\n");
+    }
+}
+
+Receipt* makeReceipt(const char* date){
+    Receipt* new=(Receipt*)malloc(sizeof(Receipt));
+    if(!new){
+        printf("Greska pri alokaciji memorije\n");
+        return NULL;
+    }
+    strcpy(new->date,date);
+    new->itemHead.name[0]='\0';
+    new->itemHead.quantity=0;
+    new->itemHead.price=0;
+    new->itemHead.next=NULL;
+    new->next=NULL;
+    return new;
+}
+
+Item* makeItem(const char* name, int quantity, double price){
+    Item* new=(Item*)malloc(sizeof(Item));
+    if(!new){
+        printf("Greska pri alokaciji memorije\n");
+        return NULL;
+    }
+    strncpy(new->name,name,MAX_NAME-1);
+    new->name[MAX_NAME-1]='\0';
+    new->quantity=quantity;
+    new->price=price;
+    new->next=NULL;
+    return new;
+}
+
+int insertReceiptSorted(Receipt* head, Receipt* new){
+    Receipt* p=head;
+    while(p->next!=NULL&&strcmp(p->next->date,new->date)<=0)p=p->next;
+    new->next=p->next;
+    p->next=new;
+    return 0;
+}
+
+int insertItemSorted(Item* head, Item* new){
+    Item* p=head;
+    while(p->next!=NULL&&compareNames(p->next->name,new->name)<0)p=p->next;
+    if(p->next!=NULL&&compareNames(p->next->name,new->name)==0&&p->next->price==new->price){
+        p->next->quantity+=new->quantity;
+        free(new);
+        return 0;
+    }
+    new->next=p->next;
+    p->next=new;
+    return 0;
+}
+
+int freeItems(Item* head){
+    Item* temp=head->next;
+    while(temp!=NULL){
+        Item* next=temp->next;
+        free(temp);
+        temp=next;
+    }
+    head->next=NULL;
+    return 0;
+}
+
+int freeReceipts(Receipt* head){
+    Receipt* temp=head->next;
+    while(temp!=NULL){
+        Receipt* next=temp->next;
+        freeItems(&temp->itemHead);
+        free(temp);
+        temp=next;
+    }
+    head->next=NULL;
+    return 0;
+}
+
+double receiptTotal(Receipt* r){
+    double sum=0;
+    Item* a=r->itemHead.next;
+    while(a!=NULL){
+        sum+=a->quantity*a->price;
+        a=a->next;
+    }
+    return sum;
+}
+
+int readReceipt(const char* filename, Receipt* head){
+    FILE* fp=fopen(filename,"r");
+    char line[MAX_LINE];
+    char name[MAX_NAME];
+    int quantity, lineNum=1;
+    double price;
+    Receipt* receipt;
+    Item* item;
+
+    if(!fp){
+        printf("Greska pri otvaranju datoteke %s\n",filename);
+        return 1;
+    }
+    if(fgets(line,sizeof(line),fp)==NULL){
+        printf("Datoteka %s je prazna\n",filename);
+        fclose(fp);
+        return 1;
+    }
+    trim(line);
+    if(!isValidDate(line)){
+        printf("Greska: neispravan datum u %s\n",filename);
+        fclose(fp);
+        return 1;
+    }
+    receipt=makeReceipt(line);
+    if(!receipt){
+        fclose(fp);
+        return 1;
+    }
+
+    while(fgets(line,sizeof(line),fp)!=NULL){
+        lineNum++;
+        trim(line);
+        if(line[0]=='\0')continue;
+        if(sscanf(line," %63[^,], %d , %lf",name,&quantity,&price)!=3){
+            printf("Upozorenje: %s red %d neispravan, preskacem\n",filename,lineNum);
+            continue;
+        }
+        trim(name);
+        item=makeItem(name,quantity,price);
+        if(!item){
+            freeItems(&receipt->itemHead);
+            free(receipt);
+            fclose(fp);
+            return 1;
+        }
+        insertItemSorted(&receipt->itemHead,item);
+    }
+
+    fclose(fp);
+    insertReceiptSorted(head,receipt);
+    return 0;
+}
+
+int readAllReceipts(const char* filename, Receipt* head){
+    FILE* fp=fopen(filename,"r");
+    char line[MAX_LINE];
+    int count=0;
+
+    if(!fp){
+        printf("Greska pri otvaranju datoteke %s\n",filename);
+        return 1;
+    }
+    while(fgets(line,sizeof(line),fp)!=NULL){
+        trim(line);
+        if(line[0]=='\0')continue;
+        if(readReceipt(line,head)==0)count++;
+        else printf("Upozorenje: racun %s nije ucitan\n",line);
+    }
+    fclose(fp);
+    printf("Ucitano racuna: %d\n",count);
+    return 0;
+}
+
+int printAllReceipts(Receipt* head){
+    Receipt* r=head->next;
+    Item* a;
+
+    if(r==NULL){
+        printf("Nema ucitanih racuna\n");
+        return 1;
+    }
+    while(r!=NULL){
+        printf("\n--- Racun %s ---\n",r->date);
+        printf("  %-20s %8s %10s %10s\n","Artikl","Kol.","Cijena","Iznos");
+        a=r->itemHead.next;
+        while(a!=NULL){
+            printf("  %-20s %8d %10.2f %10.2f\n",a->name,a->quantity,a->price,a->quantity*a->price);
+            a=a->next;
+        }
+        printf("  %-20s %30.2f\n","UKUPNO:",receiptTotal(r));
+        r=r->next;
+    }
+    return 0;
+}
+
+int queryItem(Receipt* head, const char* name, const char* from, const char* to){
+    Receipt* r=head->next;
+    Item* a;
+    double total=0;
+    int quantity=0, found=0;
+
+    if(strcmp(from,to)>0){
+        printf("Pocetni datum je nakon zavrsnog\n");
+        return 1;
+    }
+    while(r!=NULL&&strcmp(r->date,from)<0)r=r->next;
+
+    while(r!=NULL&&strcmp(r->date,to)<=0){
+        a=r->itemHead.next;
+        while(a!=NULL&&compareNames(a->name,name)<=0){
+            if(compareNames(a->name,name)==0){
+                total+=a->quantity*a->price;
+                quantity+=a->quantity;
+                found=1;
+            }
+            a=a->next;
+        }
+        r=r->next;
+    }
+
+    if(!found){
+        printf("Artikl %s nije kupljen u razdoblju %s - %s\n",name,from,to);
+        return 1;
+    }
+    printf("\nArtikl: %s\nRazdoblje: %s - %s\n",name,from,to);
+    printf("Ukupna kolicina: %d\n",quantity);
+    printf("Ukupno potroseno: %.2f\n",total);
+    return 0;
+}
+
+int mostExpensiveReceipt(Receipt* head, const char* from, const char* to){
+    Receipt* r=head->next;
+    Receipt* max=NULL;
+    double maxTotal=-1, total;
+    Item* a;
+
+    while(r!=NULL){
+        if(strcmp(r->date,from)>=0&&strcmp(r->date,to)<=0){
+            total=receiptTotal(r);
+            if(total>maxTotal){
+                maxTotal=total;
+                max=r;
+            }
+        }
+        r=r->next;
+    }
+
+    if(max==NULL){
+        printf("Nema racuna u razdoblju %s - %s\n",from,to);
+        return 1;
+    }
+    printf("\nNajskuplji racun u razdoblju: %s (iznos %.2f)\n",max->date,maxTotal);
+    a=max->itemHead.next;
+    while(a!=NULL){
+        printf("  %-20s %5d x %8.2f = %10.2f\n",a->name,a->quantity,a->price,a->quantity*a->price);
+        a=a->next;
+    }
+    return 0;
+}
+
+int spendingInPeriod(Receipt* head, const char* from, const char* to){
+    Receipt* r=head->next;
+    Item sumHead={.name="",.quantity=0,.price=0,.next=NULL};
+    Item *a, *p, *new, *top=NULL;
+    double total=0, amount;
+    int receiptCount=0;
+
+    while(r!=NULL){
+        if(strcmp(r->date,from)>=0&&strcmp(r->date,to)<=0){
+            receiptCount++;
+            for(a=r->itemHead.next;a!=NULL;a=a->next){
+                amount=a->quantity*a->price;
+                total+=amount;
+                p=&sumHead;
+                while(p->next!=NULL&&compareNames(p->next->name,a->name)<0)p=p->next;
+                if(p->next!=NULL&&compareNames(p->next->name,a->name)==0){
+                    p->next->quantity+=a->quantity;
+                    p->next->price+=amount;
+                }
+                else{
+                    new=makeItem(a->name,a->quantity,amount);
+                    if(!new){
+                        freeItems(&sumHead);
+                        return 1;
+                    }
+                    new->next=p->next;
+                    p->next=new;
+                }
+            }
+        }
+        r=r->next;
+    }
+
+    if(receiptCount==0){
+        printf("Nema racuna u razdoblju %s - %s\n",from,to);
+        return 1;
+    }
+    printf("\nPotrosnja u razdoblju %s - %s (%d racuna)\n",from,to,receiptCount);
+    printf("  %-20s %8s %12s\n","Artikl","Kol.","Iznos");
+    for(p=sumHead.next;p!=NULL;p=p->next){
+        printf("  %-20s %8d %12.2f\n",p->name,p->quantity,p->price);
+        if(top==NULL||p->price>top->price)top=p;
+    }
+    printf("  UKUPNO POTROSENO: %.2f\n",total);
+    if(top!=NULL)printf("  Najvise potroseno na: %s (%.2f)\n",top->name,top->price);
+
+    freeItems(&sumHead);
+    return 0;
+}
+
+int main(){
+    Receipt head={.date="",.itemHead={.name="",.quantity=0,.price=0,.next=NULL},.next=NULL};
+    char name[MAX_NAME];
+    char from[DATE_LEN], to[DATE_LEN];
+    char line[MAX_LINE];
+    int choice=-1;
+
+    if(readAllReceipts("racuni.txt",&head)!=0)return 1;
+
+    do{
+        printf("\n========== IZBORNIK ==========\n");
+        printf("1 - Potrosnja na artikl u razdoblju\n");
+        printf("2 - Ispis svih racuna\n");
+        printf("3 - Najskuplji racun u razdoblju\n");
+        printf("4 - Ukupna potrosnja u razdoblju\n");
+        printf("0 - Izlaz\n");
+        printf("Odabir: ");
+
+        if(fgets(line,sizeof(line),stdin)==NULL)break;
+        if(sscanf(line,"%d",&choice)!=1)choice=-1;
+
+        switch(choice){
+            case 1:
+                printf("Naziv artikla: ");
+                if(fgets(name,sizeof(name),stdin)==NULL){
+                    choice=0;
+                    break;
+                }
+                trim(name);
+                inputDate("Od datuma (YYYY-MM-DD): ",from);
+                inputDate("Do datuma (YYYY-MM-DD): ",to);
+                queryItem(&head,name,from,to);
+                break;
+            case 2:
+                printAllReceipts(&head);
+                break;
+            case 3:
+                inputDate("Od datuma (YYYY-MM-DD): ",from);
+                inputDate("Do datuma (YYYY-MM-DD): ",to);
+                mostExpensiveReceipt(&head,from,to);
+                break;
+            case 4:
+                inputDate("Od datuma (YYYY-MM-DD): ",from);
+                inputDate("Do datuma (YYYY-MM-DD): ",to);
+                spendingInPeriod(&head,from,to);
+                break;
+            case 0:
+                printf("Kraj programa\n");
+                break;
+            default:
+                printf("Pogresan odabir\n");
+        }
+    }while(choice!=0);
+
+    freeReceipts(&head);
+    return 0;
+}
