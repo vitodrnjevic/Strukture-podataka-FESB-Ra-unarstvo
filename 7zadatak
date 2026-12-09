@@ -1,0 +1,224 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define MAX_NAME 64
+
+typedef struct Dir *DirPos;
+typedef struct Dir {
+    char name[MAX_NAME];
+    DirPos child;
+    DirPos sibling;
+} Dir;
+
+typedef struct StackNode *StackPos;
+typedef struct StackNode {
+    DirPos dir;
+    StackPos next;
+} StackNode;
+
+DirPos createDir(const char *name)
+{
+    DirPos d = (DirPos)malloc(sizeof(Dir));
+    if (!d) {
+        printf("Greska pri alokaciji memorije!\n");
+        return NULL;
+    }
+    strncpy(d->name, name, MAX_NAME - 1);
+    d->name[MAX_NAME - 1] = '\0';
+    d->child = NULL;
+    d->sibling = NULL;
+    return d;
+}
+
+DirPos findSubdir(DirPos current, const char *name)
+{
+    DirPos p = current->child;
+    while (p && strcmp(p->name, name) != 0)
+        p = p->sibling;
+    return p;
+}
+
+int makeDir(DirPos current, const char *name)
+{
+    DirPos newDir, prev, p;
+
+    if (findSubdir(current, name)) {
+        printf("Direktorij \"%s\" vec postoji.\n", name);
+        return -1;
+    }
+
+    newDir = createDir(name);
+    if (!newDir)
+        return -1;
+
+    prev = NULL;
+    p = current->child;
+    while (p && strcmp(p->name, name) < 0) {
+        prev = p;
+        p = p->sibling;
+    }
+
+    newDir->sibling = p;
+    if (prev)
+        prev->sibling = newDir;
+    else
+        current->child = newDir;
+
+    return 0;
+}
+
+void listDir(DirPos current)
+{
+    DirPos p = current->child;
+    int count = 0;
+
+    printf("\n Sadrzaj direktorija %s\n\n", current->name);
+    while (p) {
+        printf("    <DIR>    %s\n", p->name);
+        p = p->sibling;
+        count++;
+    }
+    printf("\n %d direktorij(a)\n", count);
+}
+
+void freeTree(DirPos d)
+{
+    if (!d)
+        return;
+    freeTree(d->child);
+    freeTree(d->sibling);
+    free(d);
+}
+
+int push(StackPos head, DirPos dir)
+{
+    StackPos n = (StackPos)malloc(sizeof(StackNode));
+    if (!n) {
+        printf("Greska pri alokaciji memorije!\n");
+        return -1;
+    }
+    n->dir = dir;
+    n->next = head->next;
+    head->next = n;
+    return 0;
+}
+
+DirPos pop(StackPos head)
+{
+    StackPos first = head->next;
+    DirPos dir;
+
+    if (!first)
+        return NULL;
+    dir = first->dir;
+    head->next = first->next;
+    free(first);
+    return dir;
+}
+
+void freeStack(StackPos head)
+{
+    while (head->next)
+        pop(head);
+}
+
+void printPathRec(StackPos node)
+{
+    if (!node)
+        return;
+    printPathRec(node->next);
+    printf("%s\\", node->dir->name);
+}
+
+void printPrompt(StackPos head, DirPos current)
+{
+    printf("\n");
+    printPathRec(head->next);
+    printf("%s", current->name);
+    if (!head->next)
+        printf("\\");
+    printf(">");
+}
+
+void clearInput(void)
+{
+    int c;
+    while ((c = getchar()) != '\n' && c != EOF)
+        ;
+}
+
+int main(void)
+{
+    Dir root = { "C:", NULL, NULL };
+    StackNode stack = { NULL, NULL };
+    DirPos current = &root;
+    DirPos target;
+    char name[MAX_NAME];
+    int choice;
+
+    while (1) {
+        printf("\n==============================\n");
+        printf(" 1 - md      (novi direktorij)\n");
+        printf(" 2 - cd dir  (udi u direktorij)\n");
+        printf(" 3 - cd..    (povratak natrag)\n");
+        printf(" 4 - dir     (ispis sadrzaja)\n");
+        printf(" 5 - izlaz\n");
+        printf("==============================");
+        printPrompt(&stack, current);
+        printf(" Odabir: ");
+
+        if (scanf("%d", &choice) != 1) {
+            if (feof(stdin))
+                break;
+            clearInput();
+            printf("Neispravan unos.\n");
+            continue;
+        }
+
+        switch (choice) {
+        case 1:
+            printf("md ");
+            if (scanf(" %63s", name) == 1 && makeDir(current, name) == 0)
+                printf("Kreiran direktorij \"%s\".\n", name);
+            break;
+
+        case 2:
+            printf("cd ");
+            if (scanf(" %63s", name) != 1)
+                break;
+            target = findSubdir(current, name);
+            if (!target) {
+                printf("Sustav ne moze pronaci direktorij \"%s\".\n", name);
+            } else if (push(&stack, current) == 0) {
+                current = target;
+            }
+            break;
+
+        case 3:
+            target = pop(&stack);
+            if (!target)
+                printf("Vec ste u korijenskom direktoriju.\n");
+            else
+                current = target;
+            break;
+
+        case 4:
+            listDir(current);
+            break;
+
+        case 5:
+            freeStack(&stack);
+            freeTree(root.child);
+            printf("Kraj programa.\n");
+            return 0;
+
+        default:
+            printf("Nepostojeca opcija, odaberite 1-5.\n");
+        }
+    }
+
+    freeStack(&stack);
+    freeTree(root.child);
+    return 0;
+}
